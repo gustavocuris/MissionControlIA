@@ -1,38 +1,46 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Activity,
   AlertTriangle,
   Archive,
   BatteryCharging,
   BrainCircuit,
+  Check,
   ChevronRight,
   Clock3,
   Cpu,
   FileText,
   Gauge,
   History,
+  Home,
   LayoutDashboard,
+  MessageSquare,
   Network,
   Orbit,
+  Plus,
   Radio,
   RotateCcw,
   Rocket,
   ShieldCheck,
   Sparkles,
   Thermometer,
+  Timer,
   TrendingDown,
   TrendingUp,
+  X,
   Zap,
 } from 'lucide-react'
-import './App.css'
+import '../styles/App.css'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type MissionClass = 'stable' | 'attention' | 'critical'
 type EventCategory = 'ai' | 'energy' | 'communication' | 'failure' | 'stabilization' | 'alert' | 'thermal' | 'operation'
-type Screen = 'dashboard' | 'ai' | 'timeline' | 'predictive' | 'predictions' | 'cascade' | 'systems' | 'energy' | 'simulation' | 'replay' | 'reports' | 'missions'
+type Screen = 'dashboard' | 'telemetryDetail' | 'ai' | 'timeline' | 'predictive' | 'predictions' | 'cascade' | 'systems' | 'energy' | 'simulation' | 'replay' | 'reports' | 'missions'
 type Scenario = 'communication' | 'energy' | 'thermal' | 'sensors' | 'stability' | 'lifeSupport'
+type TelemetryMetric = 'temp' | 'energy' | 'comm' | 'oxygen' | 'risk' | 'stability'
 type Toast = { id: number; title: string; message: string; type: 'info' | 'warning' | 'critical' | 'success' }
+type MissionStatus = 'Em curso' | 'Concluída' | 'Abortada'
 
 type Cycle = {
   cycle: number; time: string; temp: number; energy: number; comm: number
@@ -77,6 +85,38 @@ type PredictiveEvent = {
   action: string
 }
 
+type MissionConfig = {
+  id: string
+  objective: string
+  durationMinutes: number
+  cycleMinutes: number
+  startedAt: number
+  status: MissionStatus
+}
+
+type MissionRecord = {
+  id: string
+  status: MissionStatus
+  duration: number
+  risk: number
+  health: number
+  incidents: number
+  objective: string
+  endedAt: string
+  note: string
+}
+
+type AIIntervention = {
+  id: number
+  cycle: number
+  title: string
+  action: string
+  reason: string
+  expectedGain: string
+  confidence: number
+  status: 'pending' | 'approved' | 'denied'
+}
+
 // ─── Navigation ───────────────────────────────────────────────────────────────
 
 const navigation: Array<{ id: Screen; label: string; icon: ReactNode; question: string }> = [
@@ -99,6 +139,64 @@ const navigation: Array<{ id: Screen; label: string; icon: ReactNode; question: 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v))
 const classify = (risk: number): MissionClass => risk > 68 ? 'critical' : risk > 38 ? 'attention' : 'stable'
 const statusLabel = (s: MissionClass) => s === 'critical' ? 'Contingência' : s === 'attention' ? 'Atenção' : 'Nominal'
+const formatDuration = (minutes: number) => {
+  if (minutes < 1) return `${Math.max(0, Math.round(minutes * 60))}s`
+  if (minutes < 60) return `${Math.round(minutes)}min`
+  if (minutes < 1440) {
+    const hours = Math.floor(minutes / 60)
+    const rest = Math.round(minutes % 60)
+    return rest ? `${hours}h ${rest}min` : `${hours}h`
+  }
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  return hours ? `${days}d ${hours}h` : `${days}d`
+}
+
+const missionElapsedMinutes = (cycle: number, cycleMinutes: number) => Math.max(0, cycle - 1) * cycleMinutes
+const missionClock = (minutes: number) => {
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor((minutes % 1440) / 60)
+  const mins = Math.floor(minutes % 60)
+  return `${days > 0 ? `${days}d ` : ''}${String(hours).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m`
+}
+
+const defaultMission: MissionConfig = {
+  id: 'AURORA-7',
+  objective: 'Validar autonomia orbital, suporte à vida e comunicação de longa distância.',
+  durationMinutes: 72 * 60,
+  cycleMinutes: 15,
+  startedAt: Date.now(),
+  status: 'Em curso',
+}
+
+const seededMissions: MissionRecord[] = [
+  { id: 'HELIOS-4', status: 'Concluída', duration: 47, risk: 34, health: 88, incidents: 2, objective: 'Teste de comunicação solar', endedAt: '18/05/2026', note: 'Perda temporária de comunicação recuperada com canal redundante.' },
+  { id: 'APOLLO-9X', status: 'Abortada', duration: 18, risk: 91, health: 31, incidents: 7, objective: 'Validação de suporte à vida', endedAt: '02/04/2026', note: 'Retorno seguro iniciado após falha crítica no suporte à vida.' },
+  { id: 'NOVA-12', status: 'Concluída', duration: 65, risk: 22, health: 95, incidents: 0, objective: 'Otimização de geração solar', endedAt: '11/03/2026', note: 'Todos os objetivos cumpridos sem incidentes críticos.' },
+]
+
+function createInitialEvents(missionId: string): MissionEvent[] {
+  return [
+    {
+      id: Date.now(), cycle: 1, time: '00:00', category: 'operation', module: 'ARGUS Control',
+      risk: 'stable', description: `Missão ${missionId} iniciada. Todos os sistemas nominais.`,
+      action: 'Monitoramento contínuo ativado. IA online.',
+      result: 'Baseline estabelecido. Telemetria sincronizada.',
+      cause: 'Início de missão programado.',
+      impact: 'Plataforma de inteligência preditiva ativa.',
+      related: ['ARGUS AI', 'Telemetria'],
+    },
+    {
+      id: Date.now() + 1, cycle: 1, time: '00:04', category: 'ai', module: 'ARGUS AI',
+      risk: 'stable', description: 'IA analisou o baseline e estabeleceu a memória contextual da missão.',
+      action: 'Modelos preditivos calibrados com a telemetria inicial.',
+      result: 'Hipóteses base criadas. Risco inicial: 12%. Confiança: 94%.',
+      cause: 'Inicialização do copiloto operacional.',
+      impact: 'Sistema pronto para antecipar falhas.',
+      related: ['Central de IA', 'Timeline'],
+    },
+  ]
+}
 
 const categoryLabels: Record<EventCategory, string> = {
   ai: 'IA', energy: 'Energia', communication: 'Comunicação', failure: 'Falha',
@@ -117,27 +215,6 @@ const initialCycle: Cycle = {
   cycle: 1, time: '00:00', temp: 47, energy: 88, comm: 91, oxygen: 98,
   stability: 94, risk: 12, success: 97, alerts: 0, status: 'stable', solar: 42, consumption: 28,
 }
-
-const initialEvents: MissionEvent[] = [
-  {
-    id: 1, cycle: 1, time: '00:00', category: 'operation', module: 'Mission Control',
-    risk: 'stable', description: 'Missão AURORA-7 iniciada. Todos os sistemas nominais.',
-    action: 'Monitoramento contínuo ativado. IA online.',
-    result: 'Baseline estabelecido. Telemetria sincronizada.',
-    cause: 'Início de missão programado.',
-    impact: 'Plataforma de inteligência preditiva ativa.',
-    related: ['Mission AI', 'Telemetria'],
-  },
-  {
-    id: 2, cycle: 1, time: '00:04', category: 'ai', module: 'Mission AI',
-    risk: 'stable', description: 'IA analisou baseline e estabeleceu memória contextual da missão.',
-    action: 'Modelos preditivos calibrados com telemetria inicial.',
-    result: 'Hipóteses base criadas. Risco inicial: 12%. Confiança: 94%.',
-    cause: 'Inicialização do copiloto operacional.',
-    impact: 'Sistema pronto para antecipar falhas.',
-    related: ['Central de IA', 'Timeline'],
-  },
-]
 
 // ─── Simulation Engine ────────────────────────────────────────────────────────
 
@@ -253,7 +330,7 @@ function eventsForCycle(c: Cycle, prev: Cycle, scenarios: Scenario[]): Omit<Miss
       related: ['Deep Space Link', 'Painéis Solares'] })
 
   if (c.status === 'critical' && prev.status !== 'critical')
-    evts.push({ ...base, category: 'ai', module: 'Mission AI', risk: 'critical',
+    evts.push({ ...base, category: 'ai', module: 'ARGUS AI', risk: 'critical',
       description: 'IA detectou convergência de anomalias. Missão em contingência.',
       action: 'Protocolo de contingência DELTA ativado. Análise preditiva em modo intensivo.',
       result: 'Hipóteses críticas geradas. Recomendações priorizadas.',
@@ -271,6 +348,29 @@ function eventsForCycle(c: Cycle, prev: Cycle, scenarios: Scenario[]): Omit<Miss
       related: ['Power Core', 'Controle Térmico'] })
 
   return evts
+}
+
+function aiRecordForCycle(c: Cycle, prev: Cycle): Omit<MissionEvent, 'id'> {
+  const riskDelta = c.risk - prev.risk
+  const drivers = [
+    c.energy < prev.energy - 2 ? `energia caiu ${prev.energy - c.energy} pontos` : null,
+    c.temp > prev.temp + 2 ? `temperatura subiu ${c.temp - prev.temp}°C` : null,
+    c.comm < prev.comm - 3 ? `enlace caiu ${prev.comm - c.comm} pontos` : null,
+    c.stability < prev.stability - 3 ? `estabilidade caiu ${prev.stability - c.stability} pontos` : null,
+  ].filter(Boolean)
+  return {
+    cycle: c.cycle,
+    time: c.time,
+    category: 'ai',
+    module: 'ARGUS AI',
+    risk: c.status,
+    description: `Ciclo ${c.cycle} correlacionado ao ciclo anterior: risco ${riskDelta >= 0 ? '+' : ''}${riskDelta} ponto(s).`,
+    action: drivers.length ? `IA priorizou análise porque ${drivers.join(', ')}.` : 'IA manteve o perfil preditivo e atualizou a linha de base.',
+    result: `Próximo registro será calculado a partir deste estado: risco ${c.risk}%, energia ${c.energy}%, comunicação ${c.comm}% e estabilidade ${c.stability}%.`,
+    cause: 'Análise sequencial da telemetria e da memória operacional.',
+    impact: 'Previsões, alertas, gráficos e recomendações passam a usar este ciclo como nova referência.',
+    related: ['Timeline Preditiva', 'Previsão de Falhas', 'Dashboard'],
+  }
 }
 
 // ─── AI Analysis Engine ───────────────────────────────────────────────────────
@@ -307,7 +407,7 @@ function buildAIAnalyses(current: Cycle, previous: Cycle, events: MissionEvent[]
         current.energy < 55 ? 'Power Core' : null,
         current.comm < 75 ? 'Deep Space Link' : null,
         current.stability < 75 ? 'Guidance System' : null,
-        'Mission AI',
+        'ARGUS AI',
       ].filter(Boolean) as string[],
       timeWindow: current.risk > 68 ? '1-2 ciclos' : '2-4 ciclos',
       consequences: current.risk > 68
@@ -491,15 +591,29 @@ function buildPredictiveTimeline(current: Cycle, previous: Cycle): PredictiveEve
   ]
 }
 
-function buildAIResponse(prompt: string, current: Cycle, events: MissionEvent[], history: Cycle[]): string {
+function buildAIResponse(prompt: string, current: Cycle, events: MissionEvent[], history: Cycle[], missionId: string): string {
   const incidentCount = events.filter(e => e.risk !== 'stable').length
   const autonomy = clamp((current.energy / Math.max(current.consumption - current.solar / 3, 8)) * 1.8, 0.5, 20)
+  const latestRelevantEvent = events.find(event => event.risk !== 'stable') ?? events[0]
 
   const lp = prompt.toLowerCase()
+  if (lp.includes('como usar') || lp.includes('funcionalidade') || lp.includes('funciona') || lp.includes('ajuda') || lp.includes('dashboard') || lp.includes('timeline') || lp.includes('histórico') || lp.includes('historico') || lp.includes('replay')) {
+    return `ORIENTAÇÃO DO SISTEMA — ARGUS
+
+DASHBOARD: apresenta o estado atual, gráficos, risco, saúde e recomendação prioritária.
+CENTRO DE DECISÃO: explica hipóteses da IA e permite autorizar ou negar intervenções.
+TIMELINE: registra cada ciclo, causa, ação e resultado.
+PREVISÕES: mostra o que pode ocorrer nos próximos ciclos.
+SIMULAÇÃO: testa falhas antes de aplicá-las à operação.
+REPLAY: reproduz os eventos para auditoria.
+HISTÓRICO: guarda missões concluídas ou abortadas e permite planejar a próxima missão.
+
+Neste momento, a missão ${missionId} está no ciclo ${current.cycle}, com risco de ${current.risk}% e ${current.alerts} alerta(s) ativo(s).`
+  }
   if (lp.includes('risco') || lp.includes('situação') || lp.includes('estado') || lp.includes('missão')) {
     return `ANÁLISE OPERACIONAL — Ciclo ${current.cycle} | Confiança: ${clamp(72 + current.alerts * 5, 60, 96)}%
 
-OBSERVADO: Missão AURORA-7 com risco consolidado de ${current.risk}%. ${current.alerts} alertas ativos. Status: ${statusLabel(current.status)}.
+OBSERVADO: Missão ${missionId} com risco consolidado de ${current.risk}%. ${current.alerts} alertas ativos. Status: ${statusLabel(current.status)}.
 
 CAUSA PRIMÁRIA: ${current.temp > 65 ? `Pressão térmica (${current.temp}°C) afeta consumo e confiabilidade computacional. ` : ''}${current.energy < 55 ? `Margem energética crítica (${current.energy}%, autonomia ${autonomy.toFixed(1)}h). ` : ''}${current.comm < 70 ? `Degradação do link (${current.comm}%) limita resposta a comandos remotos. ` : ''}
 
@@ -540,18 +654,173 @@ RECOMENDAÇÃO: ${current.stability < 80 ? 'Microcorreção de atitude prioritá
 JANELA: ${current.comm < 50 ? 'Ação imediata necessária.' : `${Math.round((current.comm - 30) / 5)} ciclos disponíveis para ação preventiva.`}`
   }
 
+  if (lp.includes('temperatura') || lp.includes('térmico') || lp.includes('termico') || lp.includes('calor')) {
+    const tempTrend = current.temp - history[Math.max(0, history.length - 3)].temp
+    return `ANÁLISE TÉRMICA — ${missionId}
+
+RESPOSTA À PERGUNTA: "${prompt}"
+
+O controle térmico registra ${current.temp}°C, com variação de ${tempTrend >= 0 ? '+' : ''}${tempTrend}°C nos ciclos recentes. ${current.temp > 68 ? 'O limite de atenção foi ultrapassado.' : current.temp > 58 ? 'Existe aquecimento progressivo que exige observação.' : 'A temperatura permanece dentro da margem nominal.'}
+
+RELAÇÃO OPERACIONAL: consumo ${current.consumption} kW, energia ${current.energy}% e estabilidade ${current.stability}%. O resfriamento pode aumentar o consumo e reduzir a autonomia.
+
+RECOMENDAÇÃO: ${current.temp > 68 ? 'Autorizar resfriamento reforçado, suspender cargas científicas e revisar o computador de bordo.' : 'Manter monitoramento e evitar aumento de carga computacional nos próximos ciclos.'}`
+  }
+
+  if (lp.includes('oxigênio') || lp.includes('oxigenio') || lp.includes('suporte à vida') || lp.includes('suporte a vida')) {
+    return `ANÁLISE DE SUPORTE À VIDA — ${missionId}
+
+RESPOSTA À PERGUNTA: "${prompt}"
+
+Oxigênio em ${current.oxygen}%, energia em ${current.energy}% e temperatura em ${current.temp}°C. ${current.oxygen < 90 ? 'A reserva operacional está degradada e exige prioridade máxima.' : 'O fornecimento permanece nominal.'}
+
+RECOMENDAÇÃO: ${current.oxygen < 90 ? 'Isolar consumo não essencial, verificar regeneração de O₂ e preservar energia para suporte à vida.' : 'Manter configuração atual e acompanhar possíveis impactos térmicos e energéticos.'}
+
+SEM AÇÃO: ${current.oxygen < 90 ? 'A autonomia da tripulação pode diminuir rapidamente nos próximos ciclos.' : 'Não existe ameaça imediata com os dados atuais.'}`
+  }
+
+  if (lp.includes('estabilidade') || lp.includes('atitude') || lp.includes('trajetória') || lp.includes('trajetoria')) {
+    return `ANÁLISE DE NAVEGAÇÃO — ${missionId}
+
+RESPOSTA À PERGUNTA: "${prompt}"
+
+Estabilidade orbital em ${current.stability}% e enlace de comunicação em ${current.comm}%. ${current.stability < 70 ? 'A degradação pode desalinhar antenas e painéis solares.' : 'A cápsula mantém orientação operacional adequada.'}
+
+RECOMENDAÇÃO: ${current.stability < 70 ? 'Executar microcorreção de atitude e validar o vetor antes da próxima janela de comunicação.' : 'Manter controle automático e observar a tendência nos próximos dois ciclos.'}`
+  }
+
   // Generic deep analysis
-  return `ANÁLISE OPERACIONAL COMPLETA — Ciclo ${current.cycle} | AURORA-7
+  return `ANÁLISE OPERACIONAL COMPLETA — Ciclo ${current.cycle} | ${missionId}
 
 COPILOTO OPERACIONAL: Solicitação processada com ${events.length} eventos na memória e ${history.length} ciclos históricos.
 
 ESTADO ATUAL: Risco ${current.risk}% | Temp ${current.temp}°C | Energia ${current.energy}% | Comm ${current.comm}% | O₂ ${current.oxygen}% | Estabilidade ${current.stability}%
 
-ANÁLISE: "${prompt}" — ${current.status === 'critical' ? 'Em contingência ativa, prioridade máxima para preservação de suporte à vida e comunicação.' : current.status === 'attention' ? 'Em atenção elevada. Sistemas monitorados com frequência aumentada. Recomendações ativas.' : 'Operação nominal. Modelos preditivos ativos. Próxima janela de risco analisada continuamente.'}
+RESPOSTA À PERGUNTA: "${prompt}"
+
+Com base no contexto disponível, ${current.status === 'critical' ? 'a missão está em contingência ativa e qualquer decisão deve priorizar suporte à vida, comunicação e capacidade de retorno.' : current.status === 'attention' ? 'a operação exige atenção elevada; recomendo comparar a pergunta com os alertas e previsões ativos antes de alterar sistemas.' : 'a missão está nominal e existe margem para manter a configuração, testar cenários ou aprofundar a análise solicitada.'}
 
 MEMÓRIA OPERACIONAL: ${incidentCount} incidentes registrados. ${events.filter(e => e.category === 'ai').length} consultas de IA anteriores. Confiança do modelo: ${clamp(72 + history.length * 0.5 + incidentCount * 2, 60, 97)}%.
 
+CONTEXTO MAIS RECENTE: ${latestRelevantEvent ? `${latestRelevantEvent.module}: ${latestRelevantEvent.description}` : 'Nenhum evento relevante registrado.'}
+
 RECOMENDAÇÃO: ${current.risk > 55 ? 'Executar ações das hipóteses críticas ativas no Centro de Decisão.' : 'Consulte as previsões da Timeline Preditiva para antecipar próximos ciclos de risco.'}`
+}
+
+function interventionForCycle(cycle: Cycle): AIIntervention | null {
+  if (cycle.risk < 28 && cycle.alerts === 0) return null
+  if (cycle.energy < 55) return {
+    id: Date.now(), cycle: cycle.cycle, title: 'Preservar margem energética',
+    action: 'Reduzir cargas não essenciais em 20% e priorizar suporte à vida, comunicação e controle térmico.',
+    reason: `Bateria em ${cycle.energy}% com consumo de ${cycle.consumption} kW e geração solar de ${cycle.solar} kW.`,
+    expectedGain: 'Redução estimada de 12 pontos de risco e aumento da autonomia operacional.',
+    confidence: clamp(74 + Math.round((55 - cycle.energy) * 0.6), 74, 96), status: 'pending',
+  }
+  if (cycle.temp > 62) return {
+    id: Date.now(), cycle: cycle.cycle, title: 'Reconfigurar controle térmico',
+    action: 'Ativar resfriamento reforçado e adiar processamento científico não essencial.',
+    reason: `Temperatura de ${cycle.temp}°C com tendência capaz de afetar o computador de bordo.`,
+    expectedGain: 'Queda térmica projetada de 4°C e redução de até 10 pontos de risco.',
+    confidence: clamp(72 + cycle.temp - 62, 72, 95), status: 'pending',
+  }
+  if (cycle.comm < 76) return {
+    id: Date.now(), cycle: cycle.cycle, title: 'Proteger a janela de comunicação',
+    action: 'Executar microcorreção de atitude, ativar o canal redundante e priorizar telemetria crítica.',
+    reason: `Qualidade do enlace orbital em ${cycle.comm}% com estabilidade em ${cycle.stability}%.`,
+    expectedGain: 'Recuperação esperada de 6 a 10 pontos no enlace e menor atraso de comando.',
+    confidence: clamp(70 + Math.round((76 - cycle.comm) * 0.8), 70, 94), status: 'pending',
+  }
+  return {
+    id: Date.now(), cycle: cycle.cycle, title: 'Aumentar frequência de diagnóstico',
+    action: 'Executar uma varredura completa dos subsistemas e manter configuração conservadora por dois ciclos.',
+    reason: `Risco agregado em ${cycle.risk}% e ${cycle.alerts} alerta(s) ativo(s).`,
+    expectedGain: 'Maior rastreabilidade e redução estimada de 8 pontos de risco.',
+    confidence: 76, status: 'pending',
+  }
+}
+
+function TrendChart({ history }: { history: Cycle[] }) {
+  const data = history.slice(-18)
+  const latest = data[data.length - 1]
+  const firstCycle = data[0]?.cycle ?? 1
+  const lastCycle = latest?.cycle ?? 1
+  const points = (key: 'risk' | 'energy' | 'comm') => data.map((cycle, index) => {
+    const x = data.length === 1 ? 0 : (index / (data.length - 1)) * 100
+    const y = 100 - cycle[key]
+    return `${x},${y}`
+  }).join(' ')
+  const latestPoint = (key: 'risk' | 'energy' | 'comm') => ({
+    x: data.length === 1 ? 0 : 100,
+    y: 100 - latest[key],
+  })
+  return (
+    <div className="mission-trend-chart">
+      <div className="chart-visual">
+        <div className="chart-scale" aria-hidden="true">
+          <span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span>
+        </div>
+        <div className="chart-plot">
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Tendência percentual de risco, energia e comunicação">
+            <line x1="0" y1="0" x2="100" y2="0" />
+            <line x1="0" y1="25" x2="100" y2="25" />
+            <line x1="0" y1="50" x2="100" y2="50" />
+            <line x1="0" y1="75" x2="100" y2="75" />
+            <line x1="0" y1="100" x2="100" y2="100" />
+            <polyline className="chart-risk" points={points('risk')} />
+            <polyline className="chart-energy" points={points('energy')} />
+            <polyline className="chart-comm" points={points('comm')} />
+            <circle className="chart-dot risk" cx={latestPoint('risk').x} cy={latestPoint('risk').y} r="1.5" />
+            <circle className="chart-dot energy" cx={latestPoint('energy').x} cy={latestPoint('energy').y} r="1.5" />
+            <circle className="chart-dot comm" cx={latestPoint('comm').x} cy={latestPoint('comm').y} r="1.5" />
+          </svg>
+          <div className="chart-x-axis"><span>Ciclo {firstCycle}</span><span>Ciclo {lastCycle}</span></div>
+        </div>
+      </div>
+      <div className="chart-legend">
+        <span className="risk-label"><i className="risk" /><span><b>Risco</b><small>quanto menor, melhor</small></span><strong>{latest.risk}%</strong></span>
+        <span className="energy-label"><i className="energy" /><span><b>Energia</b><small>carga disponível</small></span><strong>{latest.energy}%</strong></span>
+        <span className="comm-label"><i className="comm" /><span><b>Comunicação</b><small>qualidade do enlace</small></span><strong>{latest.comm}%</strong></span>
+      </div>
+      <p className="chart-reading">As linhas mostram a evolução percentual a cada ciclo. O marcador final indica a leitura mais recente.</p>
+    </div>
+  )
+}
+
+function MetricChart({ history, metric, label, unit, tone }: {
+  history: Cycle[]
+  metric: 'temp' | 'oxygen' | 'stability' | 'consumption' | 'solar'
+  label: string
+  unit: string
+  tone: 'cyan' | 'green' | 'amber' | 'purple'
+}) {
+  const data = history.slice(-18)
+  const values = data.map(cycle => cycle[metric])
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const range = Math.max(1, max - min)
+  const points = data.map((cycle, index) => {
+    const x = data.length === 1 ? 0 : (index / (data.length - 1)) * 100
+    const y = 92 - ((cycle[metric] - min) / range) * 78
+    return `${x},${y}`
+  }).join(' ')
+  const latest = values[values.length - 1]
+  const previousValue = values[Math.max(0, values.length - 2)]
+  return (
+    <div className="metric-chart-card panel">
+      <div className="metric-chart-head">
+        <div><span>{label}</span><strong>{latest}{unit}</strong></div>
+        <small className={latest >= previousValue ? 'green' : 'amber'}>
+          {latest >= previousValue ? '+' : ''}{latest - previousValue}{unit} no ciclo
+        </small>
+      </div>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`Histórico de ${label}`}>
+        <line x1="0" y1="25" x2="100" y2="25" />
+        <line x1="0" y1="75" x2="100" y2="75" />
+        <polyline className={`metric-line ${tone}`} points={points} />
+      </svg>
+      <div className="metric-range"><span>mín. {min}{unit}</span><span>máx. {max}{unit}</span></div>
+    </div>
+  )
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -559,14 +828,25 @@ RECOMENDAÇÃO: ${current.risk > 55 ? 'Executar ações das hipóteses críticas
 export default function App() {
   const [activeScreen, setActiveScreen] = useState<Screen>('dashboard')
   const [running, setRunning] = useState(true)
+  const [mission, setMission] = useState<MissionConfig>(defaultMission)
   const [history, setHistory] = useState<Cycle[]>([initialCycle])
-  const [events, setEvents] = useState<MissionEvent[]>(initialEvents)
-  const [selectedEventId, setSelectedEventId] = useState(2)
+  const [events, setEvents] = useState<MissionEvent[]>(() => createInitialEvents(defaultMission.id))
+  const [selectedEventId, setSelectedEventId] = useState(() => createInitialEvents(defaultMission.id)[1].id)
+  const [missionArchive, setMissionArchive] = useState<MissionRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('mission-control-history')
+      return saved ? JSON.parse(saved) as MissionRecord[] : seededMissions
+    } catch {
+      return seededMissions
+    }
+  })
+  const [pendingIntervention, setPendingIntervention] = useState<AIIntervention | null>(null)
+  const [interventionLog, setInterventionLog] = useState<AIIntervention[]>([])
   const [eventCategory, setEventCategory] = useState<EventCategory | 'all'>('all')
   const [eventSearch, setEventSearch] = useState('')
   const [question, setQuestion] = useState('Analise o estado atual da missão e identifique os principais riscos.')
   const [aiLog, setAiLog] = useState<string[]>([
-    'Copiloto operacional online. Memória contextual sincronizada com AURORA-7.',
+    `Copiloto operacional online. Memória contextual sincronizada com ${defaultMission.id}.`,
     'Baseline estabelecido. Modelos preditivos calibrados. Monitoramento contínuo ativo.',
   ])
   const [replayIndex, setReplayIndex] = useState(0)
@@ -579,6 +859,20 @@ export default function App() {
   const [telemetryEndpoint, setTelemetryEndpoint] = useState('')
   const [telemetryMode, setTelemetryMode] = useState<'simulated' | 'external'>('simulated')
   const [lastSync, setLastSync] = useState('aguardando endpoint')
+  const [lastDataAt, setLastDataAt] = useState(() => Date.now())
+  const [now, setNow] = useState(() => Date.now())
+  const [newMissionId, setNewMissionId] = useState('ORION-1')
+  const [newMissionObjective, setNewMissionObjective] = useState('Validar sistemas orbitais e autonomia da cápsula.')
+  const [newMissionHours, setNewMissionHours] = useState(48)
+  const [newCycleMinutes, setNewCycleMinutes] = useState(15)
+  const [showMissionEnd, setShowMissionEnd] = useState(false)
+  const [floatingChatOpen, setFloatingChatOpen] = useState(false)
+  const [selectedTelemetry, setSelectedTelemetry] = useState<TelemetryMetric>('risk')
+  const [showSolara, setShowSolara] = useState(true)
+  const [solaraPage, setSolaraPage] = useState<'home' | 'login' | 'plans'>('home')
+  const [loginUser, setLoginUser] = useState('')
+  const [loginPassword, setLoginPassword] = useState('')
+  const [loginError, setLoginError] = useState('')
   const chatLogRef = useRef<HTMLDivElement>(null)
 
   const current = history[history.length - 1]
@@ -591,15 +885,19 @@ export default function App() {
   }, [])
 
   const appendCycle = useCallback((scenarios: Scenario[] = []) => {
+    if (mission.status !== 'Em curso') return
     setHistory(existing => {
       const next = generateCycle(existing[existing.length - 1], scenarios)
-      const generated = eventsForCycle(next, existing[existing.length - 1], scenarios)
-      if (generated.length > 0) {
-        setEvents(old => [...generated.map((e, i) => ({ ...e, id: Date.now() + i })), ...old])
-      }
+      const previousCycle = existing[existing.length - 1]
+      const generated = [aiRecordForCycle(next, previousCycle), ...eventsForCycle(next, previousCycle, scenarios)]
+      setEvents(old => [...generated.map((e, i) => ({ ...e, id: Date.now() + i })), ...old])
+      setLastDataAt(Date.now())
+      setPendingIntervention(currentIntervention => currentIntervention?.status === 'pending'
+        ? currentIntervention
+        : interventionForCycle(next))
       return [...existing.slice(-60), next]
     })
-  }, [])
+  }, [mission.status])
 
   const syncExternalTelemetry = useCallback(async () => {
     if (!telemetryEndpoint.trim()) {
@@ -611,8 +909,9 @@ export default function App() {
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const payload = await response.json() as TelemetryPayload
       setHistory(existing => {
-        const next = cycleFromTelemetry(existing[existing.length - 1], payload)
-        const generated = eventsForCycle(next, existing[existing.length - 1], [])
+        const previousCycle = existing[existing.length - 1]
+        const next = cycleFromTelemetry(previousCycle, payload)
+        const generated = [aiRecordForCycle(next, previousCycle), ...eventsForCycle(next, previousCycle, [])]
         const telemetryEvent: MissionEvent = {
           id: Date.now(),
           cycle: next.cycle,
@@ -620,18 +919,22 @@ export default function App() {
           category: 'operation',
           module: 'Telemetry Bridge',
           risk: next.status,
-          description: 'Novo pacote de telemetria externa processado pelo Mission Control AI Pro.',
+          description: 'Novo pacote de telemetria externa processado pelo ARGUS.',
           action: 'Dados normalizados, risco recalculado e modelos preditivos atualizados.',
           result: `Risco ${next.risk}%, sucesso ${next.success}%, alertas ${next.alerts}.`,
           cause: 'Ingestao de fonte externa configurada pelo operador.',
           impact: 'A plataforma passa a apoiar decisao com dados fornecidos pela missao.',
-          related: ['Mission AI', 'Timeline Preditiva', 'Previsao de Falhas'],
+          related: ['ARGUS AI', 'Timeline Preditiva', 'Previsao de Falhas'],
         }
         setEvents(old => [telemetryEvent, ...generated.map((e, i) => ({ ...e, id: Date.now() + i + 1 })), ...old])
+        setPendingIntervention(currentIntervention => currentIntervention?.status === 'pending'
+          ? currentIntervention
+          : interventionForCycle(next))
         return [...existing.slice(-60), next]
       })
       setTelemetryMode('external')
       setLastSync(new Date().toLocaleTimeString('pt-BR'))
+      setLastDataAt(Date.now())
       addToast({ title: 'Telemetria sincronizada', message: 'Pacote externo processado e analise preditiva atualizada.', type: 'success' })
     } catch (error) {
       addToast({ title: 'Falha na telemetria', message: `Nao foi possivel ler o endpoint: ${String(error)}`, type: 'critical' })
@@ -639,10 +942,19 @@ export default function App() {
   }, [addToast, telemetryEndpoint])
 
   useEffect(() => {
-    if (!running) return
+    if (!running || mission.status !== 'Em curso') return
     const timer = window.setInterval(() => appendCycle(), 4500)
     return () => window.clearInterval(timer)
-  }, [running, appendCycle])
+  }, [running, appendCycle, mission.status])
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    localStorage.setItem('mission-control-history', JSON.stringify(missionArchive))
+  }, [missionArchive])
 
   useEffect(() => {
     if (!replaying) return
@@ -676,12 +988,19 @@ export default function App() {
     clamp((current.energy / Math.max(current.consumption - current.solar / 3, 8)) * 1.8, 0.5, 20),
     [current])
 
+  const elapsedMinutes = missionElapsedMinutes(current.cycle, mission.cycleMinutes)
+  const missionProgress = clamp((elapsedMinutes / mission.durationMinutes) * 100, 0, 100)
+  const dataDelayMinutes = Math.max(0, (now - lastDataAt) / 60000)
+  const dataDelayLabel = dataDelayMinutes < 0.08 ? 'tempo real' : `${formatDuration(dataDelayMinutes)} de atraso`
+
   const missionPhase = useMemo(() => {
+    if (mission.status === 'Abortada') return 'RETORNO À TERRA'
+    if (mission.status === 'Concluída') return 'MISSÃO ENCERRADA'
     if (current.cycle <= 3) return 'PRÉ-LANÇAMENTO'
     if (current.cycle <= 12) return 'ASCENSÃO'
     if (current.cycle <= 28) return 'INSERÇÃO ORBITAL'
     return 'DEEP SPACE'
-  }, [current.cycle])
+  }, [current.cycle, mission.status])
 
   const filteredEvents = useMemo(() => events.filter(e =>
     (eventCategory === 'all' || e.category === eventCategory) &&
@@ -692,27 +1011,41 @@ export default function App() {
   const selectedAnalysis = useMemo(() => aiAnalyses.find(a => a.id === selectedAnalysisId) ?? aiAnalyses[0], [aiAnalyses, selectedAnalysisId])
   const incidents = useMemo(() => events.filter(e => e.risk !== 'stable').length, [events])
 
+  const telemetryCards = useMemo(() => [
+    { id: 'temp' as const, icon: <Thermometer size={18} />, label: 'Temperatura', value: `${current.temp}°C`, numeric: current.temp, hint: 'Controle Térmico', tone: current.temp > 72 ? 'critical' : current.temp > 60 ? 'attention' : 'stable' },
+    { id: 'energy' as const, icon: <Zap size={18} />, label: 'Energia', value: `${current.energy}%`, numeric: current.energy, hint: `${current.consumption} kW consumo`, tone: current.energy < 35 ? 'critical' : current.energy < 55 ? 'attention' : 'stable' },
+    { id: 'comm' as const, icon: <Radio size={18} />, label: 'Comunicação', value: `${current.comm}%`, numeric: current.comm, hint: 'Deep Space Link', tone: current.comm < 50 ? 'critical' : current.comm < 70 ? 'attention' : 'stable' },
+    { id: 'oxygen' as const, icon: <ShieldCheck size={18} />, label: 'Oxigênio', value: `${current.oxygen}%`, numeric: current.oxygen, hint: 'Suporte à Vida', tone: current.oxygen < 85 ? 'critical' : current.oxygen < 92 ? 'attention' : 'stable' },
+    { id: 'risk' as const, icon: <Gauge size={18} />, label: 'Risco Geral', value: `${current.risk}%`, numeric: current.risk, hint: `${current.alerts} alertas`, tone: current.risk > 68 ? 'critical' : current.risk > 38 || current.alerts > 0 ? 'attention' : 'stable' },
+    { id: 'stability' as const, icon: <Activity size={18} />, label: 'Estabilidade', value: `${current.stability}%`, numeric: current.stability, hint: 'Controle de Atitude', tone: current.stability < 55 ? 'critical' : current.stability < 72 ? 'attention' : 'stable' },
+  ] satisfies Array<{ id: TelemetryMetric; icon: ReactNode; label: string; value: string; numeric: number; hint: string; tone: string }>, [current])
+
   const askAi = useCallback((prompt = question) => {
+    const cleanPrompt = prompt.trim()
+    if (!cleanPrompt) {
+      addToast({ title: 'Pergunta vazia', message: 'Digite uma pergunta para o copiloto operacional.', type: 'warning' })
+      return
+    }
     setIsAiTyping(true)
     setTimeout(() => {
-      const answer = buildAIResponse(prompt, current, events, history)
-      setAiLog(log => [answer, `▸ Operador: ${prompt}`, ...log].slice(0, 12))
+      const answer = buildAIResponse(cleanPrompt, current, events, history, mission.id)
+      setAiLog(log => [answer, `▸ Operador: ${cleanPrompt}`, ...log].slice(0, 12))
       setIsAiTyping(false)
       const event: MissionEvent = {
         id: Date.now(), cycle: current.cycle, time: new Date().toLocaleTimeString('pt-BR'),
-        category: 'ai', module: 'Mission AI', risk: current.status,
-        description: `Consulta ao copiloto: "${prompt.substring(0, 80)}${prompt.length > 80 ? '...' : ''}"`,
+        category: 'ai', module: 'ARGUS AI', risk: current.status,
+        description: `Consulta ao copiloto: "${cleanPrompt.substring(0, 80)}${cleanPrompt.length > 80 ? '...' : ''}"`,
         action: 'IA processou telemetria, memória operacional, previsões e histórico de ciclos.',
         result: answer.substring(0, 120) + '...',
         cause: 'Consulta operacional iniciada pelo operador.',
         impact: 'Análise registrada na memória operacional para correlação futura.',
-        related: ['Mission AI', 'Timeline'],
+        related: ['ARGUS AI', 'Timeline'],
       }
       setEvents(old => [event, ...old])
       setSelectedEventId(event.id)
       setTimeout(() => chatLogRef.current?.scrollTo({ top: 0, behavior: 'smooth' }), 100)
     }, 1000 + Math.random() * 800)
-  }, [question, current, events, history])
+  }, [addToast, question, current, events, history, mission.id])
 
   const runScenario = useCallback(() => {
     if (selectedScenarios.length === 0) return
@@ -735,19 +1068,284 @@ export default function App() {
     addToast({ title: 'Simulação executada', message: `${selectedScenarios.length} cenário(s) aplicados à missão`, type: 'info' })
   }, [selectedScenarios, current, appendCycle, addToast])
 
+  const archiveCurrentMission = useCallback((status: MissionStatus, note: string) => {
+    const health = Math.round((current.energy + current.comm + current.stability + current.oxygen + current.success) / 5)
+    const record: MissionRecord = {
+      id: mission.id,
+      status,
+      duration: current.cycle,
+      risk: current.risk,
+      health,
+      incidents,
+      objective: mission.objective,
+      endedAt: new Date().toLocaleDateString('pt-BR'),
+      note,
+    }
+    setMissionArchive(old => [record, ...old.filter(item => item.id !== mission.id)])
+    setMission(old => ({ ...old, status }))
+    setRunning(false)
+    setShowMissionEnd(true)
+  }, [current, incidents, mission.id, mission.objective])
+
+  const abortMission = useCallback(() => {
+    if (mission.status !== 'Em curso') return
+    if (!window.confirm(`Confirmar abortagem da missão ${mission.id} e iniciar protocolo de retorno à Terra?`)) return
+    const event: MissionEvent = {
+      id: Date.now(), cycle: current.cycle, time: new Date().toLocaleTimeString('pt-BR'),
+      category: 'operation', module: 'Flight Director', risk: 'critical',
+      description: `Missão ${mission.id} abortada. Protocolo de retorno à Terra iniciado.`,
+      action: 'Trajetória de retorno calculada, cápsula orientada para reentrada e estações terrestres notificadas.',
+      result: 'Missão encerrada em modo seguro. Telemetria preservada para auditoria.',
+      cause: 'Decisão manual do operador com autoridade final sobre a missão.',
+      impact: 'Objetivos restantes cancelados; prioridade transferida para recuperação segura da cápsula.',
+      related: ['Controle de Atitude', 'Comunicação Orbital', 'Suporte à Vida'],
+    }
+    setEvents(old => [event, ...old])
+    setPendingIntervention(null)
+    archiveCurrentMission('Abortada', `Retorno à Terra iniciado no ciclo ${current.cycle}. ${incidents} incidente(s) registrados.`)
+    addToast({ title: 'MISSÃO ABORTADA', message: 'Protocolo de retorno à Terra em execução e missão enviada ao histórico.', type: 'critical' })
+  }, [addToast, archiveCurrentMission, current.cycle, incidents, mission.id, mission.status])
+
+  const completeMission = useCallback(() => {
+    if (mission.status !== 'Em curso') return
+    if (!window.confirm(`Confirmar a conclusão da missão ${mission.id} e arquivar todos os dados operacionais?`)) return
+    const event: MissionEvent = {
+      id: Date.now(), cycle: current.cycle, time: new Date().toLocaleTimeString('pt-BR'),
+      category: 'operation', module: 'Flight Director', risk: current.status,
+      description: `Missão ${mission.id} concluída manualmente pelo operador.`,
+      action: 'Objetivos encerrados, telemetria consolidada e relatório final preparado.',
+      result: `Missão arquivada com risco final de ${current.risk}% e probabilidade de sucesso de ${current.success}%.`,
+      cause: 'Decisão de encerramento nominal tomada pelo operador.',
+      impact: 'Todos os ciclos, eventos e decisões permanecem disponíveis no histórico.',
+      related: ['Relatórios', 'Histórico de Missões', 'ARGUS AI'],
+    }
+    setEvents(old => [event, ...old])
+    setPendingIntervention(null)
+    archiveCurrentMission('Concluída', `Missão concluída manualmente no ciclo ${current.cycle}, com ${incidents} incidente(s) registrados.`)
+    addToast({ title: 'MISSÃO CONCLUÍDA', message: 'Dados consolidados e enviados ao histórico operacional.', type: 'success' })
+  }, [addToast, archiveCurrentMission, current, incidents, mission.id, mission.status])
+
+  const startNewMission = useCallback(() => {
+    const cleanId = newMissionId.trim().toUpperCase()
+    if (!cleanId || newMissionHours <= 0 || newCycleMinutes <= 0) {
+      addToast({ title: 'Configuração inválida', message: 'Informe identificação, duração e intervalo de ciclo válidos.', type: 'warning' })
+      return
+    }
+    const config: MissionConfig = {
+      id: cleanId,
+      objective: newMissionObjective.trim() || 'Missão espacial experimental.',
+      durationMinutes: Math.round(newMissionHours * 60),
+      cycleMinutes: Math.round(newCycleMinutes),
+      startedAt: Date.now(),
+      status: 'Em curso',
+    }
+    const baseline = { ...initialCycle, time: new Date().toLocaleTimeString('pt-BR') }
+    const initial = createInitialEvents(cleanId)
+    setMission(config)
+    setHistory([baseline])
+    setEvents(initial)
+    setSelectedEventId(initial[0].id)
+    setAiLog([
+      `Copiloto operacional online. Memória contextual sincronizada com ${cleanId}.`,
+      `Plano de missão: ${config.objective}`,
+    ])
+    setPendingIntervention(null)
+    setInterventionLog([])
+    setLastDataAt(Date.now())
+    setTelemetryMode('simulated')
+    setLastSync('aguardando endpoint')
+    setRunning(true)
+    setShowMissionEnd(false)
+    setActiveScreen('dashboard')
+    addToast({ title: `${cleanId} iniciada`, message: `${newMissionHours}h planejadas, com ciclos de ${newCycleMinutes} minutos de missão.`, type: 'success' })
+  }, [addToast, newCycleMinutes, newMissionHours, newMissionId, newMissionObjective])
+
+  const decideIntervention = useCallback((approved: boolean) => {
+    if (!pendingIntervention) return
+    const decision = { ...pendingIntervention, status: approved ? 'approved' as const : 'denied' as const }
+    setInterventionLog(old => [decision, ...old].slice(0, 20))
+    if (approved) {
+      setHistory(old => {
+        const latest = old[old.length - 1]
+        const energyAction = pendingIntervention.title.includes('energética')
+        const thermalAction = pendingIntervention.title.includes('térmico')
+        const communicationAction = pendingIntervention.title.includes('comunicação')
+        const risk = clamp(latest.risk - (energyAction ? 12 : thermalAction ? 10 : communicationAction ? 9 : 8), 5, 99)
+        const adjusted: Cycle = {
+          ...latest,
+          energy: clamp(latest.energy + (energyAction ? 4 : 1), 0, 100),
+          temp: clamp(latest.temp - (thermalAction ? 4 : 1), 20, 120),
+          comm: clamp(latest.comm + (communicationAction ? 8 : 2), 0, 100),
+          stability: clamp(latest.stability + (communicationAction ? 4 : 2), 0, 100),
+          consumption: clamp(latest.consumption - (energyAction ? 6 : 2), 0, 90),
+          risk,
+          success: clamp(latest.success + 6, 10, 99),
+          alerts: Math.max(0, latest.alerts - 1),
+          status: classify(risk),
+        }
+        return [...old.slice(0, -1), adjusted]
+      })
+    }
+    const event: MissionEvent = {
+      id: Date.now(), cycle: current.cycle, time: new Date().toLocaleTimeString('pt-BR'),
+      category: 'ai', module: 'ARGUS AI / Flight Director', risk: approved ? 'stable' : current.status,
+      description: approved
+        ? `Intervenção da IA aprovada pelo operador: ${pendingIntervention.title}.`
+        : `Intervenção da IA recusada pelo operador: ${pendingIntervention.title}.`,
+      action: approved ? pendingIntervention.action : 'Nenhuma alteração automática foi aplicada aos sistemas.',
+      result: approved ? pendingIntervention.expectedGain : 'Recomendação mantida na memória operacional para auditoria.',
+      cause: pendingIntervention.reason,
+      impact: approved ? 'Estado operacional recalculado com a ação autorizada.' : 'O operador assumiu conscientemente o risco residual.',
+      related: ['ARGUS AI', 'Flight Director', 'Timeline'],
+    }
+    setEvents(old => [event, ...old])
+    setPendingIntervention(null)
+    setLastDataAt(Date.now())
+    addToast({
+      title: approved ? 'Intervenção autorizada' : 'Intervenção negada',
+      message: approved ? 'Ação aplicada e indicadores recalculados.' : 'Nenhum sistema foi alterado pela IA.',
+      type: approved ? 'success' : 'warning',
+    })
+  }, [addToast, current.cycle, current.status, pendingIntervention])
+
+  useEffect(() => {
+    if (mission.status !== 'Em curso' || elapsedMinutes < mission.durationMinutes) return
+    archiveCurrentMission('Concluída', `Plano concluído após ${current.cycle} ciclos. Objetivos encerrados automaticamente pelo relógio da missão.`)
+    addToast({ title: 'MISSÃO CONCLUÍDA', message: `${mission.id} atingiu a duração planejada e foi registrada no histórico.`, type: 'success' })
+  }, [addToast, archiveCurrentMission, current.cycle, elapsedMinutes, mission.durationMinutes, mission.id, mission.status])
+
+  const renderTelemetryDetail = () => {
+    const card = telemetryCards.find(item => item.id === selectedTelemetry) ?? telemetryCards[4]
+    const previousValue = selectedTelemetry === 'risk' ? previous.risk : previous[selectedTelemetry]
+    const delta = card.numeric - previousValue
+    const status = card.tone as MissionClass
+    const details: Record<TelemetryMetric, {
+      nominal: string; attention: string; critical: string; cause: string; impact: string; recommendation: string; related: string[]
+    }> = {
+      temp: {
+        nominal: '35°C a 60°C', attention: 'Acima de 60°C', critical: 'Acima de 72°C',
+        cause: `Carga computacional e controle térmico operando com consumo de ${current.consumption} kW.`,
+        impact: 'Temperaturas elevadas reduzem a confiabilidade do computador de bordo, bateria e suporte à vida.',
+        recommendation: status === 'stable' ? 'Temperatura normal. Manter dissipação automática e monitoramento.' : 'Reduzir carga computacional e ativar dissipação térmica reforçada.',
+        related: ['Computador de bordo', 'Bateria', 'Suporte à vida'],
+      },
+      energy: {
+        nominal: 'Acima de 55%', attention: '35% a 54%', critical: 'Abaixo de 35%',
+        cause: `Geração solar de ${current.solar} kW para consumo atual de ${current.consumption} kW.`,
+        impact: 'Baixa energia reduz redundância, comunicação, controle térmico e autonomia da cápsula.',
+        recommendation: status === 'stable' ? 'Energia normal. Manter perfil de consumo atual.' : 'Priorizar sistemas vitais, cortar cargas não essenciais e reorientar painéis solares.',
+        related: ['Painéis solares', 'Power Core', 'Comunicação orbital'],
+      },
+      comm: {
+        nominal: 'Acima de 70%', attention: '50% a 69%', critical: 'Abaixo de 50%',
+        cause: `Qualidade do enlace associada à estabilidade orbital de ${current.stability}% e à potência disponível.`,
+        impact: 'Degradação aumenta latência e pode impedir comandos remotos e envio de telemetria.',
+        recommendation: status === 'stable' ? 'Comunicação normal. Janela orbital preservada.' : 'Ativar canal redundante, comprimir pacotes e executar correção de atitude.',
+        related: ['Antena direcional', 'Estação terrestre', 'Controle de atitude'],
+      },
+      oxygen: {
+        nominal: 'Acima de 92%', attention: '85% a 91%', critical: 'Abaixo de 85%',
+        cause: `Leitura do suporte à vida correlacionada à energia em ${current.energy}% e temperatura em ${current.temp}°C.`,
+        impact: 'A queda de oxigênio reduz a autonomia da tripulação e exige contingência imediata.',
+        recommendation: status === 'stable' ? 'Suporte à vida normal. Nenhuma intervenção necessária.' : 'Isolar consumo não essencial e verificar regeneração e reserva de O₂.',
+        related: ['Suporte à vida', 'Reserva de O₂', 'Power Core'],
+      },
+      risk: {
+        nominal: 'Até 38% e sem alertas', attention: '39% a 68% ou alertas ativos', critical: 'Acima de 68%',
+        cause: `Combinação ponderada de temperatura, energia, comunicação, oxigênio, estabilidade e ${current.alerts} alerta(s).`,
+        impact: 'Representa a chance consolidada de degradação e falhas em cascata na missão.',
+        recommendation: status === 'stable' ? 'Risco normal. Manter monitoramento preditivo.' : 'Revisar alertas, previsões e recomendações pendentes no Centro de Decisão.',
+        related: ['Todos os sistemas', 'Timeline preditiva', 'ARGUS AI'],
+      },
+      stability: {
+        nominal: 'Acima de 72%', attention: '55% a 71%', critical: 'Abaixo de 55%',
+        cause: 'Controle de atitude influenciado por manobras, centro de massa e perturbações orbitais.',
+        impact: 'Instabilidade afeta antenas, captação solar, temperatura e trajetória simultaneamente.',
+        recommendation: status === 'stable' ? 'Estabilidade normal. Controle automático mantendo atitude.' : 'Executar microcorreção e validar o vetor antes da próxima janela orbital.',
+        related: ['Guidance System', 'Painéis solares', 'Deep Space Link'],
+      },
+    }
+    const detail = details[selectedTelemetry]
+    const metricHistory = history.slice(-18).map(cycle => selectedTelemetry === 'risk' ? cycle.risk : cycle[selectedTelemetry])
+    const minValue = Math.min(...metricHistory)
+    const maxValue = Math.max(...metricHistory)
+
+    return (
+      <div className="screen-stack telemetry-detail-screen">
+        <button type="button" className="detail-back" onClick={() => setActiveScreen('dashboard')}>
+          <ChevronRight size={15} /> Voltar à Dashboard
+        </button>
+        <div className={`telemetry-detail-hero panel ${status}`}>
+          <div className="telemetry-detail-icon">{card.icon}</div>
+          <div>
+            <div className="screen-eyebrow">Diagnóstico em tempo real · Ciclo {current.cycle}</div>
+            <h2>{card.label}</h2>
+            <p>{card.hint} · Atualizado {dataDelayLabel}</p>
+          </div>
+          <div className="telemetry-detail-value">
+            <strong>{card.value}</strong>
+            <span className={`detail-status ${status}`}>{status === 'stable' ? 'NORMAL' : status === 'attention' ? 'ATENÇÃO' : 'CRÍTICO'}</span>
+          </div>
+        </div>
+
+        <div className="telemetry-detail-grid">
+          <div className="panel detail-analysis">
+            <div className="panel-hd"><BrainCircuit size={14} /><h3>Explicação operacional</h3></div>
+            <div className="detail-analysis-body">
+              <div className={`normality-message ${status}`}>
+                <ShieldCheck size={20} />
+                <div><b>{detail.recommendation}</b><span>Variação desde o ciclo anterior: {delta >= 0 ? '+' : ''}{delta.toFixed(0)}.</span></div>
+              </div>
+              <dl className="event-dl">
+                <dt>O que influencia esta leitura</dt><dd>{detail.cause}</dd>
+                <dt>Impacto operacional</dt><dd>{detail.impact}</dd>
+                <dt>Sistemas relacionados</dt><dd>{detail.related.join(' · ')}</dd>
+              </dl>
+            </div>
+          </div>
+          <div className="panel detail-thresholds">
+            <div className="panel-hd"><Gauge size={14} /><h3>Faixas de classificação</h3></div>
+            <div className="threshold-list">
+              <div className={status === 'stable' ? 'active stable' : ''}><span>Normal</span><b>{detail.nominal}</b></div>
+              <div className={status === 'attention' ? 'active attention' : ''}><span>Atenção</span><b>{detail.attention}</b></div>
+              <div className={status === 'critical' ? 'active critical' : ''}><span>Crítico</span><b>{detail.critical}</b></div>
+            </div>
+            <div className="detail-range"><span>Mínimo recente: <b>{minValue}</b></span><span>Máximo recente: <b>{maxValue}</b></span></div>
+          </div>
+        </div>
+
+        <div className="panel detail-history-panel">
+          <div className="panel-hd"><Activity size={14} /><h3>Evolução nos últimos {metricHistory.length} ciclos</h3></div>
+          <div className="detail-bars">
+            {metricHistory.map((value, index) => (
+              <div key={`${history.slice(-18)[index].cycle}-${value}`} className="detail-bar-column">
+                <i className={status} style={{ height: `${clamp(value, 4, 100)}%` }} title={`Ciclo ${history.slice(-18)[index].cycle}: ${value}`} />
+                <span>{history.slice(-18)[index].cycle}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   // ─── Render: Dashboard ──────────────────────────────────────────────────────
 
   const renderDashboard = () => (
-    <div className="screen-stack">
+    <div className="screen-stack dashboard-screen">
       {/* Hero status */}
       <div className="dash-hero panel">
         <div className="dash-hero-left">
           <div className="dash-mission-badge">
             <span className={`live-dot${current.status === 'critical' ? ' red' : current.status === 'attention' ? ' amber' : ''}`} />
-            AURORA-7 · {missionPhase}
+            {mission.id} · {missionPhase}
           </div>
           <h2 className="dash-headline">
-            {current.status === 'critical'
+            {mission.status === 'Abortada'
+              ? 'Protocolo de retorno à Terra em execução'
+              : mission.status === 'Concluída'
+              ? 'Missão concluída e preservada no histórico'
+              : current.status === 'critical'
               ? 'Contingência operacional ativa'
               : current.status === 'attention'
               ? 'Monitoramento intensificado em curso'
@@ -755,15 +1353,32 @@ export default function App() {
           </h2>
           <p className="dash-tagline">Inteligência preditiva para operações espaciais críticas — antecipando falhas antes que elas se tornem desastres.</p>
           <div className="dash-actions">
-            <button type="button" className="btn-primary" onClick={() => setActiveScreen('ai')}>
-              <BrainCircuit size={15} /> Centro de Decisão
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => appendCycle()}>
-              Executar ciclo
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => setRunning(v => !v)}>
-              {running ? 'Pausar simulação' : '▶ Retomar simulação'}
-            </button>
+            {mission.status !== 'Em curso' ? (
+              <button type="button" className="btn-success create-mission-cta" onClick={() => {
+                setActiveScreen('missions')
+                setTimeout(() => document.getElementById('mission-planner')?.scrollIntoView({ behavior: 'smooth' }), 80)
+              }}>
+                <Plus size={16} /> Criar nova missão
+              </button>
+            ) : (
+              <>
+                <button type="button" className="btn-primary" onClick={() => setActiveScreen('ai')}>
+                  <BrainCircuit size={15} /> Centro de Decisão
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => appendCycle()}>
+                  Executar ciclo
+                </button>
+                <button type="button" className="btn-ghost" onClick={() => setRunning(v => !v)}>
+                  {running ? 'Pausar simulação' : '▶ Retomar simulação'}
+                </button>
+                <button type="button" className="btn-danger" onClick={abortMission}>
+                  <Home size={15} /> Abortar e retornar
+                </button>
+                <button type="button" className="btn-success" onClick={completeMission}>
+                  <Check size={15} /> Concluir missão
+                </button>
+              </>
+            )}
           </div>
         </div>
         <div className="dash-hero-right">
@@ -791,22 +1406,86 @@ export default function App() {
         </div>
       </div>
 
+      <div className="mission-operations-strip">
+        <div>
+          <Timer size={16} />
+          <span>Tempo de missão</span>
+          <strong>T+ {missionClock(elapsedMinutes)}</strong>
+        </div>
+        <div>
+          <Clock3 size={16} />
+          <span>Escala operacional</span>
+          <strong>1 ciclo = {formatDuration(mission.cycleMinutes)}</strong>
+        </div>
+        <div>
+          <Radio size={16} />
+          <span>Atualização dos dados</span>
+          <strong className={dataDelayMinutes >= 1 ? 'amber' : 'green'}>{dataDelayLabel}</strong>
+        </div>
+        <div className="mission-progress-item">
+          <span>Plano de missão</span>
+          <strong>{Math.round(missionProgress)}%</strong>
+          <div className="progress-bar"><i style={{ width: `${missionProgress}%` }} /></div>
+        </div>
+      </div>
+
       {/* Telemetry grid */}
       <div className="tele-grid">
-        {[
-          { icon: <Thermometer size={18} />, label: 'Temperatura', value: `${current.temp}°C`, hint: 'Controle Térmico', tone: current.temp > 72 ? 'critical' : current.temp > 60 ? 'attention' : 'stable' },
-          { icon: <Zap size={18} />, label: 'Energia', value: `${current.energy}%`, hint: `${current.consumption} kW consumo`, tone: current.energy < 35 ? 'critical' : current.energy < 55 ? 'attention' : 'stable' },
-          { icon: <Radio size={18} />, label: 'Comunicação', value: `${current.comm}%`, hint: 'Deep Space Link', tone: current.comm < 50 ? 'critical' : current.comm < 70 ? 'attention' : 'stable' },
-          { icon: <ShieldCheck size={18} />, label: 'Oxigênio', value: `${current.oxygen}%`, hint: 'Suporte à Vida', tone: current.oxygen < 85 ? 'critical' : current.oxygen < 92 ? 'attention' : 'stable' },
-          { icon: <Gauge size={18} />, label: 'Risco Geral', value: `${current.risk}%`, hint: `${current.alerts} alertas`, tone: current.risk > 68 ? 'critical' : current.risk > 38 ? 'attention' : 'stable' },
-          { icon: <Activity size={18} />, label: 'Estabilidade', value: `${current.stability}%`, hint: 'Controle de Atitude', tone: current.stability < 55 ? 'critical' : current.stability < 72 ? 'attention' : 'stable' },
-        ].map(m => (
-          <div key={m.label} className={`tele-card panel ${m.tone}`}>
+        {telemetryCards.map(m => (
+          <button key={m.id} type="button" className={`tele-card panel ${m.tone}`} onClick={() => {
+            setSelectedTelemetry(m.id)
+            setActiveScreen('telemetryDetail')
+          }}>
             <div className="tele-top">{m.icon}<span>{m.label}</span></div>
             <strong className="tele-value">{m.value}</strong>
             <span className="tele-hint">{m.hint}</span>
-          </div>
+            <span className="tele-open">Ver diagnóstico <ChevronRight size={11} /></span>
+          </button>
         ))}
+      </div>
+
+      <div className="dash-intelligence-grid">
+        <div className="panel dashboard-chart-panel">
+          <div className="panel-hd">
+            <Activity size={14} />
+            <h3>Tendência operacional integrada</h3>
+            <span className="panel-meta">
+              {Math.min(history.length, 18) === 1 ? 'último ciclo' : `últimos ${Math.min(history.length, 18)} ciclos`}
+            </span>
+          </div>
+          <TrendChart history={history} />
+        </div>
+        <div className={`panel intervention-card ${pendingIntervention ? 'pending' : 'nominal'}`}>
+          <div className="panel-hd"><BrainCircuit size={14} /><h3>Autorização da ARGUS AI</h3></div>
+          {pendingIntervention ? (
+            <div className="intervention-body">
+              <div className="intervention-heading">
+                <span className="priority-badge high">AGUARDA DECISÃO</span>
+                <span>{pendingIntervention.confidence}% confiança</span>
+              </div>
+              <h3>{pendingIntervention.title}</h3>
+              <p>{pendingIntervention.reason}</p>
+              <div className="intervention-action"><b>Ação proposta</b>{pendingIntervention.action}</div>
+              <div className="intervention-gain">{pendingIntervention.expectedGain}</div>
+              <div className="intervention-buttons">
+                <button type="button" className="btn-primary" onClick={() => decideIntervention(true)}><Check size={15} /> Autorizar</button>
+                <button type="button" className="btn-ghost" onClick={() => decideIntervention(false)}><X size={15} /> Negar</button>
+              </div>
+            </div>
+          ) : (
+            <div className="intervention-empty">
+              <ShieldCheck size={25} />
+              <div><b>Nenhuma intervenção pendente</b><span>A IA continua analisando cada novo ciclo. Toda alteração exige autorização do operador.</span></div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="metric-charts-grid">
+        <MetricChart history={history} metric="temp" label="Controle térmico" unit="°C" tone="amber" />
+        <MetricChart history={history} metric="oxygen" label="Suporte à vida" unit="%" tone="green" />
+        <MetricChart history={history} metric="stability" label="Estabilidade orbital" unit="%" tone="cyan" />
+        <MetricChart history={history} metric="consumption" label="Consumo energético" unit=" kW" tone="purple" />
       </div>
 
       {/* AI summary + active predictions */}
@@ -842,6 +1521,26 @@ export default function App() {
         </div>
       </div>
 
+      <div className="panel dashboard-copilot">
+        <div className="copilot-context">
+          <MessageSquare size={19} />
+          <div>
+            <span>Copiloto da missão</span>
+            <b>{isAiTyping ? 'Analisando telemetria e memória operacional...' : aiLog[0]?.split('\n')[0] || 'Pronto para consulta operacional.'}</b>
+          </div>
+        </div>
+        <div className="dashboard-chat-input">
+          <input
+            value={question}
+            onChange={event => setQuestion(event.target.value)}
+            onKeyDown={event => event.key === 'Enter' && !isAiTyping && askAi()}
+            placeholder={`Pergunte sobre a missão ${mission.id}, riscos, sistemas ou próximos ciclos`}
+            disabled={isAiTyping}
+          />
+          <button type="button" className="btn-primary" onClick={() => askAi()} disabled={isAiTyping}>Analisar</button>
+        </div>
+      </div>
+
       <div className="panel telemetry-bridge">
         <div>
           <div className="panel-hd compact"><Radio size={14} /><h3>Ponte de telemetria operacional</h3></div>
@@ -859,6 +1558,7 @@ export default function App() {
         <div className="telemetry-status">
           <span>Modo: <b>{telemetryMode === 'external' ? 'Telemetria externa' : 'Simulação operacional'}</b></span>
           <span>Última leitura: <b>{lastSync}</b></span>
+          <span>Defasagem: <b className={dataDelayMinutes >= 1 ? 'amber' : 'green'}>{dataDelayLabel}</b></span>
         </div>
       </div>
 
@@ -893,6 +1593,34 @@ export default function App() {
           <span>{aiAnalyses.length} hipótese(s) ativa(s)</span>
         </div>
       </div>
+
+      {pendingIntervention && (
+        <div className="panel ai-approval-bar">
+          <div>
+            <span className="priority-badge high">DECISÃO HUMANA NECESSÁRIA</span>
+            <h3>{pendingIntervention.title}</h3>
+            <p>{pendingIntervention.action}</p>
+          </div>
+          <div className="ai-approval-actions">
+            <span>{pendingIntervention.confidence}% confiança</span>
+            <button type="button" className="btn-primary" onClick={() => decideIntervention(true)}><Check size={15} /> Autorizar</button>
+            <button type="button" className="btn-ghost" onClick={() => decideIntervention(false)}><X size={15} /> Negar</button>
+          </div>
+        </div>
+      )}
+
+      {interventionLog.length > 0 && (
+        <div className="decision-audit">
+          <span>Decisões recentes</span>
+          {interventionLog.slice(0, 4).map(item => (
+            <div key={item.id} className={item.status}>
+              {item.status === 'approved' ? <Check size={12} /> : <X size={12} />}
+              <b>{item.title}</b>
+              <small>Ciclo {item.cycle} · {item.status === 'approved' ? 'autorizada' : 'negada'} pelo operador</small>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="ai-layout">
         {/* Left: hypothesis list */}
@@ -987,7 +1715,7 @@ export default function App() {
           <div className="chat-log" ref={chatLogRef}>
             {isAiTyping && (
               <div className="ai-typing">
-                <span>Mission AI</span>
+                <span>ARGUS AI</span>
                 <div className="ai-typing-dot" /><div className="ai-typing-dot" /><div className="ai-typing-dot" />
               </div>
             )}
@@ -1561,7 +2289,7 @@ export default function App() {
           {
             title: 'Sumário Executivo',
             icon: <FileText size={18} />,
-            content: `AURORA-7 · Ciclo ${current.cycle} · ${statusLabel(current.status)}\n\nSaúde geral: ${Math.round(missionHealth)}% | Risco: ${current.risk}% | Incidentes: ${incidents}\n\nPrincipais riscos: ${aiAnalyses.slice(0, 2).map(a => a.title).join('; ')}\n\nRecomendação prioritária: ${aiAnalyses[0]?.recommendation?.substring(0, 150) ?? 'Missão nominal.'}`,
+            content: `${mission.id} · Ciclo ${current.cycle} · ${statusLabel(current.status)}\n\nSaúde geral: ${Math.round(missionHealth)}% | Risco: ${current.risk}% | Incidentes: ${incidents}\n\nPrincipais riscos: ${aiAnalyses.slice(0, 2).map(a => a.title).join('; ')}\n\nRecomendação prioritária: ${aiAnalyses[0]?.recommendation?.substring(0, 150) ?? 'Missão nominal.'}`,
           },
           {
             title: 'Análise de Incidentes',
@@ -1590,60 +2318,271 @@ export default function App() {
 
   // ─── Render: Missions ───────────────────────────────────────────────────────
 
-  const renderMissions = () => {
-    const pastMissions = [
-      { id: 'HELIOS-4', status: 'Concluída', duration: 47, risk: 34, health: 88, note: 'Missão nominal. Perda temporária de comunicação no ciclo 32. Recuperada com canal redundante.' },
-      { id: 'APOLLO-9X', status: 'Abortada', duration: 18, risk: 91, health: 31, note: 'Falha crítica no suporte à vida no ciclo 14. Protocolo de abortagem executado. Tripulação salva.' },
-      { id: 'NOVA-12', status: 'Concluída', duration: 65, risk: 22, health: 95, note: 'Missão de excelência. Zero incidentes críticos. Referência para otimização de consumo solar.' },
-      { id: 'TITAN-3', status: 'Parcial', duration: 31, risk: 62, health: 64, note: 'Degradação energética progressiva. Missão encerrada com 72% dos objetivos alcançados.' },
-      { id: 'AURORA-6', status: 'Concluída', duration: 52, risk: 41, health: 79, note: 'Duas contingências energéticas gerenciadas com sucesso. Padrão similar ao AURORA-7 atual.' },
-    ]
-    return (
-      <div className="screen-stack">
-        <div className="screen-header-row">
-          <div>
-            <div className="screen-eyebrow">Memória Histórica</div>
-            <h2 className="screen-title">Histórico de Missões</h2>
-            <p className="screen-sub">Compare AURORA-7 com missões anteriores para identificar padrões e aprendizados.</p>
-          </div>
+  const renderMissions = () => (
+    <div className="screen-stack">
+      <div className="screen-header-row">
+        <div>
+          <div className="screen-eyebrow">Ciclo de Vida Operacional</div>
+          <h2 className="screen-title">Missões e Memória Histórica</h2>
+          <p className="screen-sub">Encerre a operação atual, configure uma nova missão e preserve resultados para comparação futura.</p>
         </div>
-        <div className="missions-grid">
-          {pastMissions.map(m => (
-            <div key={m.id} className={`panel mission-card ${m.status === 'Abortada' ? 'critical' : m.status === 'Parcial' ? 'attention' : 'stable'}`}>
-              <div className="mission-head">
-                <h3>{m.id}</h3>
-                <span className={`mission-badge ${m.status === 'Abortada' ? 'red' : m.status === 'Parcial' ? 'amber' : 'green'}`}>{m.status}</span>
-              </div>
-              <div className="mission-stats">
-                <span>{m.duration} ciclos</span>
-                <span>Risco: {m.risk}%</span>
-                <span>Saúde: {m.health}%</span>
-              </div>
-              <p className="mission-note">{m.note}</p>
-            </div>
-          ))}
-          <div className="panel mission-card active-highlight">
+      </div>
+
+      <div className="mission-manager" id="mission-planner">
+        <div className="panel active-mission-panel">
+          <div className="panel-hd"><Rocket size={14} /><h3>Missão atual</h3></div>
+          <div className="active-mission-content">
             <div className="mission-head">
-              <h3>AURORA-7</h3>
-              <span className="mission-badge cyan">EM CURSO</span>
+              <h3>{mission.id}</h3>
+              <span className={`mission-badge ${mission.status === 'Abortada' ? 'red' : mission.status === 'Concluída' ? 'green' : 'cyan'}`}>{mission.status}</span>
             </div>
-            <div className="mission-stats">
-              <span>{current.cycle} ciclos</span>
-              <span>Risco: {current.risk}%</span>
-              <span>Saúde: {Math.round(missionHealth)}%</span>
+            <p>{mission.objective}</p>
+            <div className="mission-config-grid">
+              <div><span>Duração planejada</span><b>{formatDuration(mission.durationMinutes)}</b></div>
+              <div><span>Tempo transcorrido</span><b>{missionClock(elapsedMinutes)}</b></div>
+              <div><span>Intervalo do ciclo</span><b>{formatDuration(mission.cycleMinutes)}</b></div>
+              <div><span>Defasagem dos dados</span><b className={dataDelayMinutes >= 1 ? 'amber' : 'green'}>{dataDelayLabel}</b></div>
             </div>
-            <p className="mission-note">Missão atual. {incidents} incidentes. {aiAnalyses.length} hipóteses ativas.</p>
+            <div className="progress-bar mission-plan-progress"><i style={{ width: `${missionProgress}%` }} /></div>
+            <div className="mission-manager-actions">
+              <button type="button" className="btn-success" onClick={completeMission} disabled={mission.status !== 'Em curso'}>
+                <Check size={15} /> Concluir missão
+              </button>
+              <button type="button" className="btn-danger" onClick={abortMission} disabled={mission.status !== 'Em curso'}>
+                <Home size={15} /> Abortar e retornar à Terra
+              </button>
+            </div>
           </div>
         </div>
+
+        <div className="panel new-mission-panel">
+          <div className="panel-hd"><Plus size={14} /><h3>Planejar nova missão</h3></div>
+          <div className="new-mission-form">
+            <label>Identificação<input value={newMissionId} onChange={event => setNewMissionId(event.target.value)} placeholder="ORION-1" /></label>
+            <label>Objetivo operacional<textarea value={newMissionObjective} onChange={event => setNewMissionObjective(event.target.value)} rows={3} /></label>
+            <div className="form-row">
+              <label>Duração total (horas)<input type="number" min="1" value={newMissionHours} onChange={event => setNewMissionHours(Number(event.target.value))} /></label>
+              <label>Tempo por ciclo (min)<input type="number" min="1" value={newCycleMinutes} onChange={event => setNewCycleMinutes(Number(event.target.value))} /></label>
+            </div>
+            <div className="mission-scale-preview">
+              <Timer size={15} />
+              <span>{Math.ceil((newMissionHours * 60) / Math.max(newCycleMinutes, 1))} ciclos planejados · cada atualização representa {formatDuration(newCycleMinutes)} de missão</span>
+            </div>
+            <button type="button" className="btn-primary full" onClick={startNewMission} disabled={mission.status === 'Em curso'}>
+              <Rocket size={15} /> Iniciar nova missão
+            </button>
+            {mission.status === 'Em curso' && <small>Encerre ou aborte a missão atual antes de iniciar outra.</small>}
+          </div>
+        </div>
+      </div>
+
+      <div className="history-heading" id="mission-history">
+        <div><h3>Arquivo de missões</h3><span>{missionArchive.length} operações preservadas localmente</span></div>
+      </div>
+      <div className="missions-grid">
+        {missionArchive.map(record => (
+          <div key={`${record.id}-${record.endedAt}`} className={`panel mission-card ${record.status === 'Abortada' ? 'critical' : 'stable'}`}>
+            <div className="mission-head">
+              <h3>{record.id}</h3>
+              <span className={`mission-badge ${record.status === 'Abortada' ? 'red' : 'green'}`}>{record.status}</span>
+            </div>
+            <p className="mission-objective">{record.objective}</p>
+            <div className="mission-stats">
+              <span>{record.duration} ciclos</span>
+              <span>Risco: {record.risk}%</span>
+              <span>Saúde: {record.health}%</span>
+              <span>{record.incidents} incidentes</span>
+            </div>
+            <p className="mission-note">{record.note}</p>
+            <span className="mission-ended">Encerrada em {record.endedAt}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+
+  // ─── Screen Router ───────────────────────────────────────────────────────────
+
+  const renderSolaraLanding = () => {
+    const openArgus = () => {
+      setShowSolara(false)
+      setSolaraPage('home')
+      setLoginError('')
+      setLoginPassword('')
+    }
+
+    const submitLogin = (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault()
+      if (loginUser.trim().toUpperCase() === 'ARGUS' && loginPassword === 'argus@2026') {
+        openArgus()
+        return
+      }
+      setLoginError('Credenciais invalidas. Verifique seu acesso operacional.')
+    }
+
+    const plans = [
+      ['ARGUS DEMO', 'Para apresentacoes academicas e validacao conceitual.', 'R$ 0', ['Simulacao operacional', 'Dashboard de missao', 'Timeline inteligente']],
+      ['ARGUS PRO', 'Para equipes que precisam de decisao, replay e relatorios.', 'R$ 249', ['Centro de IA completo', 'Previsao de falhas', 'Historico de missoes']],
+      ['ARGUS ENTERPRISE', 'Para operacoes criticas com integracao e telemetria real.', 'Sob consulta', ['API de telemetria', 'Planos de contingencia', 'Suporte e customizacao']],
+    ]
+
+    return (
+      <div className={`solara-page solara-view-${solaraPage}`}>
+        <header className="solara-header">
+          <button type="button" className="solara-brand" onClick={() => setSolaraPage('home')} aria-label="Voltar para SOLARA">
+            <span className="solara-brand-mark"><Orbit size={18} /></span>
+            <div>
+              <h1>SOLARA</h1>
+              <span>ARGUS MISSION INTELLIGENCE</span>
+            </div>
+          </button>
+          <div className="solara-header-actions">
+            <button type="button" className="solara-login-btn" onClick={() => setSolaraPage('login')}>LOGIN</button>
+            <button type="button" className="solara-acquire-btn" onClick={() => setSolaraPage('plans')}>ADQUIRIR SISTEMA</button>
+          </div>
+        </header>
+
+        {solaraPage === 'home' && (
+          <main className="solara-main solara-main-full">
+            <section className="solara-hero solara-hero-wide">
+              <div className="solara-hero-copy">
+                <div className="solara-eyebrow">Plataforma oficial do sistema ARGUS</div>
+                <h2 className="gradient-title solara-hero-title">
+                  <span>O CENTRO DE DECISÃO PARA</span>
+                  <span>MISSÕES ESPACIAIS INTELIGENTES</span>
+                </h2>
+                <p className="desktop-copy">
+                  <span>SOLARA e a camada comercial e institucional do ARGUS: uma plataforma que transforma telemetria,</span>
+                  <span>eventos, riscos e memoria operacional em decisoes claras para operadores.</span>
+                </p>
+                <p className="mobile-copy">
+                  <span>SOLARA transforma telemetria em decisões claras.</span>
+                </p>
+                <div className="solara-hero-actions">
+                  <button type="button" className="solara-primary-cta" onClick={() => setSolaraPage('login')}>ACESSAR ARGUS</button>
+                  <button type="button" className="solara-secondary-cta" onClick={() => setSolaraPage('plans')}>VER PLANOS</button>
+                </div>
+              </div>
+
+            </section>
+
+            <section className="solara-marquee" aria-label="Frases sobre o sistema">
+              {[0, 1].map(group => (
+                <div key={group} className="solara-marquee-track" aria-hidden={group === 1}>
+                  {['MONITORAR', 'EXPLICAR', 'PREVER', 'DECIDIR', 'DOCUMENTAR'].map(word => (
+                    <span key={`${group}-${word}`} className="solara-marquee-item">
+                      {word}
+                      <i aria-hidden="true" />
+                    </span>
+                  ))}
+                </div>
+              ))}
+            </section>
+
+            <section className="solara-statement">
+              <div className="solara-eyebrow">Inteligencia operacional ARGUS</div>
+              <h2 className="gradient-title solara-section-title">
+                <span>ARGUS NÃO É UM PAINEL DE NÚMEROS</span>
+                <span>É UMA PLATAFORMA DE APOIO À DECISÃO</span>
+              </h2>
+              <p className="desktop-copy">
+                <span>Cada tela responde uma pergunta operacional com clareza, contexto e rastreabilidade.</span>
+                <span>O operador entende o que acontece, por que acontece e qual decisão tomar.</span>
+              </p>
+              <p className="mobile-copy">
+                <span>Clareza operacional para entender, prever e decidir.</span>
+              </p>
+            </section>
+
+            <section className="solara-feature-grid">
+              {[
+                ['Centro de Decisao da IA', 'Hipoteses, causas provaveis, impacto esperado e recomendacoes justificadas.'],
+                ['Timeline Inteligente', 'Memoria operacional com eventos, acoes tomadas, resultados e rastreabilidade.'],
+                ['Previsao de Falhas', 'Analise de tendencia para antecipar degradacao energetica, termica e comunicacao orbital.'],
+                ['Simulacao de Cenarios', 'Teste de contingencias antes da decisao: superaquecimento, perda de energia e falha de link.'],
+              ].map(([title, text]) => (
+                <article key={title} className="solara-feature-card">
+                  <span />
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                </article>
+              ))}
+            </section>
+          </main>
+        )}
+
+        {solaraPage === 'login' && (
+          <main className="solara-auth-main">
+            <section className="solara-login-panel">
+              <div className="solara-login-copy">
+                <span className="solara-eyebrow">Acesso operacional</span>
+                <h2 className="gradient-title solara-login-title">ENTRAR NO ARGUS</h2>
+                <p>
+                  <span>Acesso reservado ao operador autorizado da missao.</span>
+                  <span>As credenciais devem ser conhecidas pela equipe de controle.</span>
+                </p>
+                <div className="solara-access-brief">
+                  <div><ShieldCheck size={17} /><span>Autenticacao operacional</span></div>
+                  <div><Radio size={17} /><span>Ambiente de missao protegido</span></div>
+                  <div><BrainCircuit size={17} /><span>Entrada no ARGUS Decision Core</span></div>
+                </div>
+              </div>
+              <form className="solara-login-form" onSubmit={submitLogin}>
+                <label>
+                  Login
+                  <input value={loginUser} onChange={event => setLoginUser(event.target.value)} placeholder="Digite seu login operacional" autoFocus />
+                </label>
+                <label>
+                  Senha
+                  <input type="password" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} placeholder="Digite sua senha" />
+                </label>
+                {loginError && <div className="solara-login-error">{loginError}</div>}
+                <button type="submit" className="solara-primary-cta">Entrar no sistema</button>
+                <button type="button" className="solara-secondary-cta" onClick={() => setSolaraPage('home')}>Voltar para SOLARA</button>
+              </form>
+            </section>
+          </main>
+        )}
+
+        {solaraPage === 'plans' && (
+          <main className="solara-plans-main">
+            <section className="solara-plans-hero">
+              <span className="solara-eyebrow">Planos SOLARA</span>
+              <h2 className="gradient-title solara-plans-title">
+                <span>ESCOLHA COMO DESEJA</span>
+                <span>OPERAR O ARGUS</span>
+              </h2>
+              <p>
+                <span>Da demonstracao academica ao conceito corporativo, cada plano posiciona o ARGUS</span>
+                <span>como plataforma de inteligencia operacional espacial.</span>
+              </p>
+            </section>
+            <section className="solara-plans-grid">
+              {plans.map(([name, description, price, items], index) => (
+                <article key={name as string} className={`solara-plan-card ${index === 1 ? 'featured' : ''}`}>
+                  {index === 1 && <span className="solara-plan-badge">recomendado</span>}
+                  <h3>{name}</h3>
+                  <p>{description}</p>
+                  <strong>{price}</strong>
+                  <ul>
+                    {(items as string[]).map(item => <li key={item}><Check size={14} />{item}</li>)}
+                  </ul>
+                  <button type="button" className={index === 1 ? 'solara-primary-cta' : 'solara-secondary-cta'} onClick={() => setSolaraPage('login')}>
+                    Comecar com este plano
+                  </button>
+                </article>
+              ))}
+            </section>
+          </main>
+        )}
       </div>
     )
   }
 
-  // ─── Screen Router ───────────────────────────────────────────────────────────
-
   const renderScreen = () => {
     switch (activeScreen) {
       case 'dashboard':   return renderDashboard()
+      case 'telemetryDetail': return renderTelemetryDetail()
       case 'ai':          return renderAI()
       case 'timeline':    return renderTimeline()
       case 'predictive':  return renderPredictive()
@@ -1659,26 +2598,45 @@ export default function App() {
     }
   }
 
-  const currentNav = navigation.find(n => n.id === activeScreen)
+  const currentNav = activeScreen === 'telemetryDetail'
+    ? { label: 'Diagnóstico de Telemetria', question: 'Por que este indicador está neste estado?' }
+    : navigation.find(n => n.id === activeScreen)
 
   // ─── Main render ──────────────────────────────────────────────────────────────
+
+  if (showSolara) return renderSolaraLanding()
 
   return (
     <div className="platform-shell">
       <aside className="sidebar">
         <div className="sidebar-brand">
-          <Rocket size={20} className="brand-rocket" />
           <div className="brand-text">
-            <h1>Mission Control</h1>
-            <span>AI PRO</span>
+            <h1>ARGUS</h1>
+            <span>MISSION INTELLIGENCE</span>
           </div>
         </div>
         <div className="sidebar-tagline">Inteligência preditiva para operações espaciais críticas</div>
         <div className="sidebar-mission">
           <span className={`live-dot${current.status === 'critical' ? ' red' : current.status === 'attention' ? ' amber' : ''}`} />
           <div>
-            <div className="mission-id">AURORA-7</div>
+            <div className="mission-id">{mission.id}</div>
             <div className="mission-phase">{missionPhase}</div>
+          </div>
+        </div>
+        <div className="sidebar-footer sidebar-status-overview">
+          <div className="sidebar-stats">
+            <div className="stat-mini">
+              <div className="stat-mini-label">Ciclo</div>
+              <div className="stat-mini-value cyan">{current.cycle}</div>
+            </div>
+            <div className="stat-mini">
+              <div className="stat-mini-label">Risco</div>
+              <div className={`stat-mini-value ${current.risk > 68 ? 'red' : current.risk > 38 ? 'amber' : 'green'}`}>{current.risk}%</div>
+            </div>
+            <div className="stat-mini">
+              <div className="stat-mini-label">Saúde</div>
+              <div className={`stat-mini-value ${missionHealth < 55 ? 'red' : missionHealth < 75 ? 'amber' : 'green'}`}>{Math.round(missionHealth)}%</div>
+            </div>
           </div>
         </div>
         <nav className="sidebar-nav">
@@ -1697,22 +2655,6 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <div className="sidebar-footer">
-          <div className="sidebar-stats">
-            <div className="stat-mini">
-              <div className="stat-mini-label">Ciclo</div>
-              <div className="stat-mini-value cyan">{current.cycle}</div>
-            </div>
-            <div className="stat-mini">
-              <div className="stat-mini-label">Risco</div>
-              <div className={`stat-mini-value ${current.risk > 68 ? 'red' : current.risk > 38 ? 'amber' : 'green'}`}>{current.risk}%</div>
-            </div>
-            <div className="stat-mini">
-              <div className="stat-mini-label">Saúde</div>
-              <div className={`stat-mini-value ${missionHealth < 55 ? 'red' : missionHealth < 75 ? 'amber' : 'green'}`}>{Math.round(missionHealth)}%</div>
-            </div>
-          </div>
-        </div>
       </aside>
 
       <header className="topbar">
@@ -1721,18 +2663,34 @@ export default function App() {
           <span className="topbar-screen-subtitle">{currentNav?.question}</span>
         </div>
         <div className="topbar-right">
-          <div className={`mission-status-pill${current.status === 'critical' ? ' critical' : current.status === 'attention' ? ' warning' : ''}`}>
+          <div className={`mission-status-pill${mission.status === 'Abortada' || current.status === 'critical' ? ' critical' : current.status === 'attention' ? ' warning' : ''}`}>
             <span className={`live-dot${current.status === 'critical' ? ' red' : current.status === 'attention' ? ' amber' : ''}`} />
-            {statusLabel(current.status).toUpperCase()}
+            {mission.status === 'Em curso' ? statusLabel(current.status).toUpperCase() : mission.status.toUpperCase()}
           </div>
           <div className="topbar-separator" />
           <div className="mission-clock">
             <span className="mission-clock-label">T+</span>
-            <span className="mission-clock-value">{String(Math.floor(current.cycle / 2)).padStart(2, '0')}h {String((current.cycle * 7) % 60).padStart(2, '0')}m</span>
+            <span className="mission-clock-value">{missionClock(elapsedMinutes)}</span>
+          </div>
+          <div className={`data-freshness ${dataDelayMinutes >= 1 ? 'delayed' : ''}`}>
+            <Radio size={13} />
+            <span>{dataDelayLabel}</span>
           </div>
           <div className="topbar-separator" />
-          <button type="button" className="topbar-icon-btn" onClick={() => setRunning(v => !v)} title={running ? 'Pausar' : 'Retomar'}>
+          <button type="button" className="topbar-icon-btn" onClick={() => setRunning(v => !v)} title={running ? 'Pausar' : 'Retomar'} disabled={mission.status !== 'Em curso'}>
             {running ? <Activity size={16} /> : <Sparkles size={16} />}
+          </button>
+          <button
+            type="button"
+            className="topbar-exit-btn"
+            onClick={() => {
+              setFloatingChatOpen(false)
+              setShowSolara(true)
+            }}
+            title="Sair do sistema"
+          >
+            <X size={15} />
+            Sair
           </button>
         </div>
       </header>
@@ -1740,6 +2698,100 @@ export default function App() {
       <main className="main-area">
         {renderScreen()}
       </main>
+
+      <nav className="mobile-nav" aria-label="Navegação principal mobile">
+        {navigation.slice(0, 6).map(item => (
+          <button key={item.id} type="button"
+            className={`mobile-nav-btn${activeScreen === item.id ? ' active' : ''}`}
+            onClick={() => setActiveScreen(item.id)}>
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      <button
+        type="button"
+        className={`floating-ai-button${floatingChatOpen ? ' open' : ''}`}
+        onClick={() => setFloatingChatOpen(open => !open)}
+        aria-label={floatingChatOpen ? 'Fechar copiloto da missão' : 'Abrir copiloto da missão'}
+        title="Copiloto da missão"
+      >
+        {floatingChatOpen ? <X size={21} /> : <MessageSquare size={21} />}
+        {!floatingChatOpen && current.alerts > 0 && <span>{current.alerts}</span>}
+      </button>
+
+      {floatingChatOpen && (
+        <aside className="floating-ai-panel" aria-label="Chatbot do ARGUS">
+          <div className="floating-ai-header">
+            <div className="floating-ai-avatar"><BrainCircuit size={18} /></div>
+            <div><b>ARGUS AI</b><span>Copiloto operacional · {mission.id}</span></div>
+            <button type="button" onClick={() => setFloatingChatOpen(false)} aria-label="Fechar"><X size={16} /></button>
+          </div>
+          <div className="floating-ai-scope">
+            Pergunte livremente. A resposta considera a pergunta, a telemetria atual, os eventos e o histórico da missão.
+          </div>
+          <div className="floating-ai-messages">
+            {isAiTyping && <div className="floating-message ai">Analisando telemetria, eventos e histórico...</div>}
+            {aiLog.slice(0, 5).map((item, index) => (
+              <div key={`${index}-${item.substring(0, 18)}`} className={`floating-message ${item.startsWith('▸') ? 'operator' : 'ai'}`}>
+                {item}
+              </div>
+            ))}
+          </div>
+          <div className="floating-quick-actions">
+            {['O que devo fazer agora?', 'Explique os alertas ativos', 'Como usar este sistema?'].map(prompt => (
+              <button key={prompt} type="button" onClick={() => askAi(prompt)} disabled={isAiTyping}>{prompt}</button>
+            ))}
+          </div>
+          <div className="floating-ai-input">
+            <input
+              value={question}
+              onChange={event => setQuestion(event.target.value)}
+              onKeyDown={event => event.key === 'Enter' && !isAiTyping && askAi()}
+              placeholder="Pergunte sobre a missão ou o sistema"
+              disabled={isAiTyping}
+            />
+            <button type="button" onClick={() => askAi()} disabled={isAiTyping} aria-label="Enviar pergunta">
+              <ChevronRight size={17} />
+            </button>
+          </div>
+        </aside>
+      )}
+
+      {showMissionEnd && mission.status !== 'Em curso' && (
+        <div className="mission-end-overlay" role="dialog" aria-modal="true" aria-labelledby="mission-end-title">
+          <div className="mission-end-card panel">
+            <div className={`mission-end-icon ${mission.status === 'Abortada' ? 'aborted' : 'completed'}`}>
+              {mission.status === 'Abortada' ? <Home size={27} /> : <ShieldCheck size={27} />}
+            </div>
+            <span className="screen-eyebrow">{mission.status === 'Abortada' ? 'Retorno à Terra iniciado' : 'Objetivos encerrados'}</span>
+            <h2 id="mission-end-title">Missão {mission.id} {mission.status.toLowerCase()}</h2>
+            <p>Os {current.cycle} ciclos, eventos, decisões da IA e indicadores finais foram preservados no histórico operacional.</p>
+            <div className="mission-end-summary">
+              <div><span>Risco final</span><b>{current.risk}%</b></div>
+              <div><span>Saúde final</span><b>{Math.round(missionHealth)}%</b></div>
+              <div><span>Incidentes</span><b>{incidents}</b></div>
+            </div>
+            <div className="mission-end-actions">
+              <button type="button" className="btn-primary" onClick={() => {
+                setShowMissionEnd(false)
+                setActiveScreen('missions')
+                setTimeout(() => document.getElementById('mission-planner')?.scrollIntoView({ behavior: 'smooth' }), 80)
+              }}>
+                <Plus size={16} /> Criar outra missão
+              </button>
+              <button type="button" className="btn-ghost" onClick={() => {
+                setShowMissionEnd(false)
+                setActiveScreen('missions')
+                setTimeout(() => document.getElementById('mission-history')?.scrollIntoView({ behavior: 'smooth' }), 80)
+              }}>
+                <Archive size={16} /> Visualizar históricos
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="toast-container">
         {toasts.map(t => (
