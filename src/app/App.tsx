@@ -2430,7 +2430,7 @@ export default function App() {
       <div className={`solara-page solara-view-${solaraPage}`}>
         <header className="solara-header">
           <button type="button" className="solara-brand" onClick={() => setSolaraPage('home')} aria-label="Voltar para SOLARA">
-            <span className="solara-brand-mark"><Orbit size={18} /></span>
+            <span className="solara-brand-mark"><img src="/brand/solara-logo.png" alt="" /></span>
             <div>
               <h1>SOLARA</h1>
               <span>ARGUS MISSION INTELLIGENCE</span>

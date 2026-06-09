@@ -104,16 +104,24 @@ body::after {
   padding: 28px 28px 0;
 }
 .solara-brand {
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; gap: 6px;
   border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left;
 }
+.solara-brand > div { margin-left: -10px; }
 .solara-brand-mark {
-  width: 38px; height: 38px; border-radius: 12px;
+  width: 82px; height: 82px;
   display: flex; align-items: center; justify-content: center;
   color: var(--cyan);
-  background: rgba(0, 212, 255, .10);
-  border: 1px solid rgba(0, 212, 255, .28);
-  box-shadow: 0 0 30px rgba(0, 212, 255, .12);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.solara-brand-mark img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  color: currentColor;
 }
 .solara-brand h1 {
   font: 800 24px/1 var(--font-brand);
@@ -1707,11 +1715,15 @@ body::after {
   :root { --sidebar-w: 0px; }
   .solara-header { align-items: stretch; flex-direction: column; padding: 18px 16px 0; gap: 16px; }
   .solara-brand { justify-content: center; }
-  .solara-brand { gap: 14px; }
-  .solara-brand-mark { width: 58px; height: 58px; border-radius: 17px; }
-  .solara-brand-mark svg { width: 26px; height: 26px; }
-  .solara-brand h1 { font-size: 38px; letter-spacing: .18em; }
-  .solara-brand span { font-size: 11px; letter-spacing: .16em; }
+  .solara-brand { gap: 2px; margin-top: 10px; }
+  .solara-brand > div { margin-left: -22px; }
+  .solara-brand-mark {
+    width: 118px; height: 118px; border-radius: 17px;
+    filter: drop-shadow(0 0 20px rgba(0, 212, 255, .26));
+  }
+  .solara-brand-mark img { width: 86%; height: 86%; transform: translateY(6px); }
+  .solara-brand h1 { font-size: 42px; letter-spacing: .17em; }
+  .solara-brand span { font-size: 11px; letter-spacing: .15em; }
   .solara-header-actions { display: none; }
   .solara-main { padding: 34px 16px 28px; }
   .solara-main-full { padding-inline: 0; }
@@ -1835,11 +1847,15 @@ body::after {
 
 @media (max-width: 560px) {
   .solara-header { padding-inline: 12px; }
-  .solara-brand { gap: 12px; }
-  .solara-brand-mark { width: 52px; height: 52px; }
-  .solara-brand-mark svg { width: 23px; height: 23px; }
-  .solara-brand h1 { font-size: 32px; }
-  .solara-brand span { font-size: 9px; }
+  .solara-brand { gap: 0; margin-top: 10px; }
+  .solara-brand > div { margin-left: -24px; }
+  .solara-brand-mark {
+    width: 108px; height: 108px;
+    filter: drop-shadow(0 0 18px rgba(0, 212, 255, .26));
+  }
+  .solara-brand-mark img { width: 86%; height: 86%; transform: translateY(6px); }
+  .solara-brand h1 { font-size: 36px; }
+  .solara-brand span { font-size: 10px; }
   .solara-login-btn, .solara-acquire-btn, .solara-primary-cta, .solara-secondary-cta {
     min-height: 44px; padding-inline: 12px; font-size: 10px; letter-spacing: .09em;
   }
